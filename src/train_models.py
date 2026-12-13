@@ -54,3 +54,27 @@ def _knn_training_subset(X, y):
         random_state=settings.RANDOM_STATE)
     return (np.concatenate([X_keep, X[~ok]]) if (~ok).any() else X_keep,
             np.concatenate([y_keep, y[~ok]]) if (~ok).any() else y_keep)
+
+def train_one(key: str, data: PreparedData):
+    Xtr, Xte = _matrices(data, key)
+    ytr = data.y_train
+    if key == "knn":
+        Xtr, ytr = _knn_training_subset(Xtr, ytr)
+    model = build_model(key)
+    t0 = time.perf_counter()
+    model.fit(Xtr, ytr)
+    train_seconds = time.perf_counter() - t0
+    metrics = evaluate_model(model, Xte, data.y_test, data.preprocessor.classes, train_seconds)
+    metrics["train_rows_used"] = int(len(Xtr))
+    metrics["binary"] = _binary_view(model, Xte, data)
+    if hasattr(model, "feature_importances_"):
+        metrics["feature_importance"] = {
+            f: float(v) for f, v in zip(data.preprocessor.feature_names, model.feature_importances_)}
+    return model, metrics
+
+
+def _binary_view(model, Xte, data: PreparedData) -> dict:
+    classes = np.array(data.preprocessor.classes)
+    pred = classes[model.predict(Xte)]
+    true = classes[data.y_test]
+    return binary_metrics(true, pred, is_benign_label)
