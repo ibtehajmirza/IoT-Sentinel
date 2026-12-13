@@ -139,3 +139,34 @@ def load_training_data(mode: str = "quick", dataset_dir: Path | None = None,
     return df, label_col, info
 
 
+# ----------------------------------------------------------------------------
+# Uploads (Dataset Explorer / Traffic Analysis)
+# ----------------------------------------------------------------------------
+def read_uploaded_csv(uploaded, max_mb: int | None = None, max_rows: int | None = None) -> pd.DataFrame:
+    """
+    Validate and parse an uploaded CSV (Streamlit UploadedFile or any object with
+    .name and .getvalue()). The file is parsed as plain data only; nothing in it
+    is ever executed.
+    """
+    max_mb = settings.MAX_UPLOAD_MB if max_mb is None else max_mb
+    max_rows = settings.MAX_UPLOAD_ROWS if max_rows is None else max_rows
+    name = getattr(uploaded, "name", "upload")
+    if Path(name).suffix.lower() not in settings.ALLOWED_UPLOAD_EXTENSIONS:
+        raise UploadValidationError(f"'{name}': only .csv files are accepted.")
+    raw = uploaded.getvalue()
+    if len(raw) == 0:
+        raise UploadValidationError(f"'{name}' is empty.")
+    if len(raw) > max_mb * 1024 * 1024:
+        raise UploadValidationError(f"'{name}' is larger than the {max_mb} MB limit.")
+    if b"\x00" in raw[:4096]:
+        raise UploadValidationError(f"'{name}' looks like a binary file, not a CSV.")
+    try:
+        df = pd.read_csv(io.BytesIO(raw), nrows=max_rows + 1, low_memory=False)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as exc:
+        raise UploadValidationError(f"'{name}' could not be parsed as CSV: {exc}") from exc
+    if df.empty or df.shape[1] < 2:
+        raise UploadValidationError(f"'{name}' has no usable rows/columns.")
+    if len(df) > max_rows:
+        raise UploadValidationError(f"'{name}' has more than {max_rows:,} rows.")
+    df.columns = [str(c).strip() for c in df.columns]
+    return df
