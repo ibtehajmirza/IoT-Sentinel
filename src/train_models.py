@@ -19,3 +19,38 @@ from src import data_loader
 from src.evaluation import binary_metrics, evaluate_model, rank_models
 from src.feature_engineering import attack_category, is_benign_label
 from src.preprocessing import PreparedData, prepare_training_data
+
+# which feature matrix each algorithm uses
+USES_SCALED = {"random_forest": False, "decision_tree": False, "knn": True}
+
+
+def build_model(key: str):
+    if key == "random_forest":
+        return RandomForestClassifier(**settings.RANDOM_FOREST_PARAMS)
+    if key == "decision_tree":
+        return DecisionTreeClassifier(**settings.DECISION_TREE_PARAMS)
+    if key == "knn":
+        return KNeighborsClassifier(**settings.KNN_PARAMS)
+    raise ValueError(f"Unknown model '{key}'")
+
+
+def _matrices(data: PreparedData, key: str):
+    if USES_SCALED[key]:
+        return data.Xs_train, data.Xs_test
+    return data.X_train, data.X_test
+
+
+def _knn_training_subset(X, y):
+    """Stratified cap on KNN training rows (prediction cost grows with training size)."""
+    cap = settings.KNN_MAX_TRAIN_ROWS
+    if len(X) <= cap:
+        return X, y
+    counts = np.bincount(y)
+    # classes with a single row cannot be stratified; keep those rows always
+    ok = counts[y] >= 2
+    Xo, yo = X[ok], y[ok]
+    X_keep, _, y_keep, _ = train_test_split(
+        Xo, yo, train_size=min(cap, len(Xo) - len(np.unique(yo))), stratify=yo,
+        random_state=settings.RANDOM_STATE)
+    return (np.concatenate([X_keep, X[~ok]]) if (~ok).any() else X_keep,
+            np.concatenate([y_keep, y[~ok]]) if (~ok).any() else y_keep)
