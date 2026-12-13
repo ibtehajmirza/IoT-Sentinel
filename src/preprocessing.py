@@ -78,3 +78,63 @@ class Preprocessor:
     def _require_fitted(self):
         if not self.fitted:
             raise RuntimeError("Preprocessor is not fitted.")
+
+
+# ----------------------------------------------------------------------------
+# Training-set construction
+# ----------------------------------------------------------------------------
+@dataclass
+class PreparedData:
+    X_train: pd.DataFrame          # imputed, unscaled
+    X_test: pd.DataFrame
+    Xs_train: pd.DataFrame         # scaled
+    Xs_test: pd.DataFrame
+    y_train: np.ndarray            # encoded
+    y_test: np.ndarray
+    preprocessor: Preprocessor
+    info: dict
+
+
+def prepare_training_data(df: pd.DataFrame, label_col: str) -> PreparedData:
+    """
+    clean -> split (stratified) -> fit preprocessing on train only -> transform both.
+    """
+    clean, clean_info = clean_features(df, label_col=label_col, drop_duplicates=True)
+    clean = clean.dropna(subset=[label_col])
+    if clean.empty:
+        raise ValueError("No rows left after cleaning.")
+
+    y = clean[label_col].astype(str).str.strip()
+    X = clean.drop(columns=[label_col])
+    # constant columns carry no information
+    const = [c for c in X.columns if X[c].nunique(dropna=True) <= 1]
+    X = X.drop(columns=const)
+
+    # a class needs >= 2 rows to be stratified into both splits
+    counts = y.value_counts()
+    too_small = counts[counts < 2].index.tolist()
+    keep = ~y.isin(too_small)
+    X, y = X[keep], y[keep]
+    if y.nunique() < 2:
+        raise ValueError("Need at least two classes to train a classifier.")
+
+    X_tr_raw, X_te_raw, y_tr, y_te = train_test_split(
+        X, y, test_size=settings.TEST_SIZE, stratify=y, random_state=settings.RANDOM_STATE)
+
+    pre = Preprocessor(label_column=label_col).fit(X_tr_raw, y_tr)   # train only
+    X_tr, Xs_tr, _ = pre.transform_frame(X_tr_raw)
+    X_te, Xs_te, _ = pre.transform_frame(X_te_raw)
+
+    info = {
+        **clean_info,
+        "constant_columns_dropped": const,
+        "classes_dropped_too_few_rows": too_small,
+        "n_features": len(pre.feature_names),
+        "n_classes": len(pre.classes),
+        "train_rows": int(len(X_tr)),
+        "test_rows": int(len(X_te)),
+        "class_counts_total": {k: int(v) for k, v in y.value_counts().items()},
+        "class_counts_train": {k: int(v) for k, v in y_tr.value_counts().items()},
+    }
+    return PreparedData(X_tr, X_te, Xs_tr, Xs_te, pre.encode_labels(y_tr),
+                        pre.encode_labels(y_te), pre, info)
