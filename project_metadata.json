@@ -1,0 +1,22 @@
+{
+  "project_name": "IoT Sentinel",
+  "owner_id": "IoT Sentinel | Developed by Ibtehaj Ali Mirza",
+  "developer": "Ibtehaj Ali Mirza",
+  "subtitle": "An Intelligent and Explainable AI-Based Network Intrusion Detection and Attack Classification System",
+  "description": "AI-Based Network Intrusion Detection System that classifies IoT network-flow records from the CICIoT2023 dataset using Random Forest, Decision Tree and K-Nearest Neighbors.",
+  "dataset": "CICIoT2023 - IoT Network Intrusion Detection Dataset (Canadian Institute for Cybersecurity, University of New Brunswick). Not owned by the developer; not redistributed in this repository.",
+  "technology": [
+    "Python 3",
+    "Streamlit",
+    "scikit-learn",
+    "pandas",
+    "NumPy",
+    "Plotly",
+    "Matplotlib",
+    "Seaborn",
+    "SHAP",
+    "joblib",
+    "ReportLab"
+  ],
+  "scope_note": "Original application code is by the developer. The dataset and third-party libraries remain the property of their respective owners and licences."
+}
