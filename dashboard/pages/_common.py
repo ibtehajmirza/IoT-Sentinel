@@ -19,7 +19,7 @@ def ensure_models(key: str) -> bool:
     return False
 
 
-def require_analysis(go_to_label="Go to Traffic Analysis") -> dict | None:
+def require_analysis(go_t_label="Go to Traffic Analysis") -> dict | None:
     a = st.session_state.get("analysis")
     if a is None:
         theme.empty_state("📡", "No traffic analysed yet",
