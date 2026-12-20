@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from datetime import datetime
@@ -53,6 +54,7 @@ def _knn_training_subset(X, y):
     return (np.concatenate([X_keep, X[~ok]]) if (~ok).any() else X_keep,
             np.concatenate([y_keep, y[~ok]]) if (~ok).any() else y_keep)
 
+
 def train_one(key: str, data: PreparedData):
     Xtr, Xte = _matrices(data, key)
     ytr = data.y_train
@@ -78,6 +80,28 @@ def _binary_view(model, Xte, data: PreparedData) -> dict:
     return binary_metrics(true, pred, is_benign_label)
 
 
+def build_split_info(data: PreparedData, all_metrics: dict) -> dict:
+    """
+    Evidence that every algorithm used the SAME train/test split: split settings, row counts and a
+    fingerprint of the test set (labels + row ids). All models are evaluated on data.y_test.
+    """
+    fp = hashlib.sha1(np.asarray(data.y_test).tobytes()
+                      + np.asarray(data.X_test.index.to_numpy()).tobytes()).hexdigest()
+    test_rows = {m["test_rows"] for m in all_metrics.values()}
+    return {
+        "method": "stratified train_test_split",
+        "test_size": settings.TEST_SIZE,
+        "random_state": settings.RANDOM_STATE,
+        "train_rows": int(len(data.X_train)),
+        "test_rows": int(len(data.X_test)),
+        "test_set_fingerprint": fp,
+        "same_test_set_for_all_models": len(test_rows) == 1 and data.X_test.shape[0] in test_rows,
+        "models": {k: {"train_rows_used": int(m["train_rows_used"]), "test_rows": int(m["test_rows"]),
+                       "features": "scaled" if USES_SCALED[k] else "imputed (unscaled)"}
+                   for k, m in all_metrics.items()},
+    }
+
+
 def generalisation_check(data: PreparedData, progress=None) -> dict | None:
     """
     Group-aware robustness check: hold out one whole attack FAMILY (e.g. DDoS), train on
@@ -96,7 +120,7 @@ def generalisation_check(data: PreparedData, progress=None) -> dict | None:
         return None
     y_names_train = classes[data.y_train]
     fam_train = np.array([attack_category(c) for c in y_names_train])
-    #! hold out the attack family with the most training rows
+    # hold out the attack family with the most training rows
     sizes = {f: int((fam_train == f).sum()) for f in attack_fams}
     held = max(sizes, key=sizes.get)
 
@@ -187,6 +211,7 @@ def run_training(mode: str = "quick", quick_rows: int | None = None,
         "class_names": data.preprocessor.classes,
         "class_categories": {c: attack_category(c) for c in data.preprocessor.classes},
         "best_model_metric": settings.BEST_MODEL_METRIC,
+        "split_info": build_split_info(data, all_metrics),
         "ranking": ranking,
         "best_model": ranking[0]["model"],
         "models": all_metrics,
