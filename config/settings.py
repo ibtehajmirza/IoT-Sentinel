@@ -31,9 +31,7 @@ COURSE_INFO = {
 }
 # One group has 2-3 students. Add every member as {"name": ..., "roll_no": ...}.
 GROUP_MEMBERS = [
-    {"name": "Ibtehaj Ali Mirza", "247200": ""},
-    {"name": "Usama Arshad", "247141": ""},
-    {"name": "Asad Farooq", "247171": ""},
+    {"name": "Ibtehaj Ali Mirza", "roll_no": ""},
 ]
 DATASET_NAME = "CICIoT2023 - IoT Network Intrusion Detection Dataset"
 DATASET_URL = "https://www.unb.ca/cic/datasets/iotdataset-2023.html"
@@ -56,7 +54,9 @@ REPORTS_DIR = _DATA_HOME / "reports"
 # --------------------------------------------------------------------------
 # Name of the target column. None => auto-detect (see data_loader.detect_label_column).
 LABEL_COLUMN: str | None = None
-LABEL_CANDIDATES = ["label", "Label", "class", "Class", "attack_cat", "target"]
+# Matched case-insensitively and ignoring spaces, underscores and hyphens ("Attack Type" == "attack_type").
+LABEL_CANDIDATES = ["label", "class", "attack_cat", "attack_type", "attack", "attack_label", "category",
+                    "traffic_type", "target", "output"]
 
 # Benign label spelling in CICIoT2023 is "BenignTraffic"; matching is case-insensitive.
 BENIGN_KEYWORDS = ["benign", "normal"]
