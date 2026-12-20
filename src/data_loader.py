@@ -38,21 +38,88 @@ def dataset_status(dataset_dir: Path | None = None) -> dict:
     }
 
 
+def _norm(name) -> str:
+    return str(name).strip().lower().replace(" ", "").replace("_", "").replace("-", "")
+
+
 def detect_label_column(columns, configured: str | None = None) -> str:
-    """Use the configured label column, else look for a known candidate name."""
+    """Use the configured label column, else look for a known candidate name (spelling-tolerant)."""
     cols = [str(c).strip() for c in columns]
     if configured:
         if configured in cols:
             return configured
         raise KeyError(f"Configured label column '{configured}' not found in data.")
-    lowered = {c.lower(): c for c in cols}
+    normalised = {_norm(c): c for c in cols}
     for cand in settings.LABEL_CANDIDATES:
-        if cand.lower() in lowered:
-            return lowered[cand.lower()]
+        if _norm(cand) in normalised:
+            return normalised[_norm(cand)]
     raise KeyError(
         "Could not detect the label column. Set LABEL_COLUMN in config/settings.py. "
-        f"Columns seen: {cols[:10]}..."
-    )
+        f"First columns: {cols[:5]} ... last columns: {cols[-5:]} ({len(cols)} columns in total)")
+
+
+def guess_label_from_data(path: Path) -> str | None:
+    """
+    Fallback when no column has a known label name: in CICIoT2023 every feature is numeric and the
+    label is the only text column. If exactly one column of a small sample is non-numeric, use it.
+    """
+    sample = pd.read_csv(path, nrows=2000, low_memory=False)
+    sample.columns = [str(c).strip() for c in sample.columns]
+    text_cols = [c for c in sample.columns if not pd.api.types.is_numeric_dtype(sample[c])]
+    return text_cols[0] if len(text_cols) == 1 else None
+
+
+FOLDER_LABEL_COLUMN = "label"       # name given to the label column created from folder names
+
+
+def folder_label(path: Path, dataset_dir: Path | None = None) -> str | None:
+    """Label implied by the file's parent folder (None if the file sits directly in the dataset folder)."""
+    root = Path(dataset_dir or settings.DATASET_DIR)
+    try:
+        rel = Path(path).resolve().relative_to(root.resolve())
+    except ValueError:
+        return None
+    if len(rel.parts) < 2:
+        return None
+    name = rel.parts[-2].strip()
+    return "BenignTraffic" if _norm(name).startswith("benign") else name
+
+
+def resolve_label_source(files: list[Path], dataset_dir: Path | None = None) -> tuple[str, str]:
+    """
+    Decide where the labels come from. Returns ("column", column_name) or ("folder", "label").
+    Order: known/configured column name -> the only text column -> one sub-folder per class.
+    """
+    header = _read_header(files[0])
+    try:
+        return "column", detect_label_column(header, settings.LABEL_COLUMN)
+    except KeyError as exc:
+        if settings.LABEL_COLUMN:
+            raise
+        guess = guess_label_from_data(files[0])
+        if guess:
+            return "column", guess
+        labels = {folder_label(f, dataset_dir) for f in files}
+        if None not in labels and len(labels) >= 2:
+            return "folder", FOLDER_LABEL_COLUMN
+        raise KeyError(f"{exc} File checked: '{files[0].name}'. This CSV has no label column and the files are not "
+                       "organised in one sub-folder per attack. Either set LABEL_COLUMN in config/settings.py to the "
+                       "column that holds attack names, or use the labelled CICIoT2023 CSV files.") from None
+
+
+def _count_rows_fast(path: Path) -> int:
+    """Data rows in a CSV (header excluded) by counting newlines; much faster than parsing."""
+    n, last = 0, b"\n"
+    with open(path, "rb") as fh:
+        while True:
+            block = fh.read(1 << 24)
+            if not block:
+                break
+            n += block.count(b"\n")
+            last = block[-1:]
+    if last != b"\n":
+        n += 1
+    return max(n - 1, 0)
 
 
 # ----------------------------------------------------------------------------
@@ -62,8 +129,14 @@ def _read_header(path: Path) -> list[str]:
     return [str(c).strip() for c in pd.read_csv(path, nrows=0).columns]
 
 
-def _class_counts(files: list[Path], label_col: str) -> pd.Series:
+def _class_counts(files: list[Path], label_col: str, label_source: str = "column",
+                  dataset_dir: Path | None = None) -> pd.Series:
     total = pd.Series(dtype="int64")
+    if label_source == "folder":
+        for f in files:
+            lab = folder_label(f, dataset_dir)
+            total = total.add(pd.Series({lab: _count_rows_fast(f)}), fill_value=0)
+        return total.astype("int64")
     for f in files:
         for chunk in pd.read_csv(f, usecols=lambda c: str(c).strip() == label_col,
                                  chunksize=settings.CHUNK_SIZE):
@@ -101,13 +174,14 @@ def load_training_data(mode: str = "quick", dataset_dir: Path | None = None,
             f"{settings.DATASET_URL} and place the CSV files in: {settings.DATASET_DIR}"
         )
 
-    label_col = detect_label_column(_read_header(files[0]), settings.LABEL_COLUMN)
+    root = Path(dataset_dir or settings.DATASET_DIR)
+    label_source, label_col = resolve_label_source(files, root)
     rng = np.random.default_rng(settings.RANDOM_STATE)
 
     fractions = None
     total_available = None
     if mode == "quick":
-        counts = _class_counts(files, label_col)
+        counts = _class_counts(files, label_col, label_source, root)
         total_available = int(counts.sum())
         fractions = quick_mode_fractions(
             counts, quick_rows or settings.QUICK_MODE_ROWS, settings.QUICK_MODE_MIN_PER_CLASS)
@@ -116,7 +190,9 @@ def load_training_data(mode: str = "quick", dataset_dir: Path | None = None,
     for i, f in enumerate(files):
         for chunk in pd.read_csv(f, chunksize=settings.CHUNK_SIZE, low_memory=False):
             chunk.columns = [str(c).strip() for c in chunk.columns]
-            if label_col not in chunk.columns:
+            if label_source == "folder":
+                chunk[label_col] = folder_label(f, root)
+            elif label_col not in chunk.columns:
                 raise KeyError(f"File {f.name} has no '{label_col}' column; files must share a schema.")
             chunk[label_col] = chunk[label_col].astype(str).str.strip()
             rows_read += len(chunk)
@@ -132,11 +208,29 @@ def load_training_data(mode: str = "quick", dataset_dir: Path | None = None,
         raise ValueError("The dataset files contain no rows.")
     info = {
         "mode": mode,
+        "label_source": label_source,
         "files": [p.name for p in files],
         "rows_available": total_available if total_available is not None else rows_read,
         "rows_loaded": int(len(df)),
     }
     return df, label_col, info
+
+
+def read_folder_sample(files: list[Path], rows_per_file: int, dataset_dir: Path | None = None) -> pd.DataFrame:
+    """First rows of every dataset file, with the label column added when labels come from folder names."""
+    root = Path(dataset_dir or settings.DATASET_DIR)
+    try:
+        label_source, label_col = resolve_label_source(list(files), root)
+    except KeyError:
+        label_source, label_col = None, None
+    parts = []
+    for f in files:
+        d = pd.read_csv(f, nrows=rows_per_file, low_memory=False)
+        d.columns = [str(c).strip() for c in d.columns]
+        if label_source == "folder":
+            d[label_col] = folder_label(f, root)
+        parts.append(d)
+    return pd.concat(parts, ignore_index=True)
 
 
 # ----------------------------------------------------------------------------
