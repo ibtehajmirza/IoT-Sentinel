@@ -78,7 +78,7 @@ dataset/ models/ reports/ notebooks/ screenshots/
 ## 8. Installation
 
 ```bash
-git clone <your-repo-url> && cd IoT-Sentinel
+git clone https://github.com/ibtehajmirza/IoT-Sentinel.git && cd IoT-Sentinel
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
