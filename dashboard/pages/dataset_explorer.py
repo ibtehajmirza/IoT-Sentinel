@@ -14,12 +14,9 @@ SAMPLE_ROWS = 50_000
 
 @st.cache_data(show_spinner=False)
 def _load_folder_sample(files: tuple, rows_per_file: int) -> pd.DataFrame:
-    parts = []
-    for f in files:
-        parts.append(pd.read_csv(f, nrows=rows_per_file, low_memory=False))
-    df = pd.concat(parts, ignore_index=True)
-    df.columns = [str(c).strip() for c in df.columns]
-    return df
+    # also handles the per-attack layout, where the label is the sub-folder name
+    from pathlib import Path
+    return data_loader.read_folder_sample([Path(f) for f in files], rows_per_file)
 
 
 def render():
