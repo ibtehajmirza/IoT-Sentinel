@@ -71,3 +71,31 @@ ATTACK_INFO: dict[str, dict] = {
 }
 
 
+def severity_for(category: str, is_malicious: bool, confidence: float | None = None) -> tuple[str, str]:
+    """Return (severity, reasoning)."""
+    if not is_malicious:
+        return "Low", "Benign traffic: no malicious activity detected by the selected model."
+    base = settings.CATEGORY_SEVERITY.get(category, settings.CATEGORY_SEVERITY.get("Other Attack", "High"))
+    if confidence is not None and confidence < settings.LOW_CONFIDENCE_THRESHOLD:
+        capped = base if SEVERITY_ORDER.index(base) >= SEVERITY_ORDER.index("Medium") else "Medium"
+        return capped, (f"{category} normally rates {base}, but model confidence "
+                        f"({confidence:.0%}) is below {settings.LOW_CONFIDENCE_THRESHOLD:.0%}; "
+                        "severity capped at Medium - manual review advised.")
+    return base, f"{category} is rated {base} by the configured category rules."
+
+
+def recommended_action(category: str, is_malicious: bool) -> str:
+    if not is_malicious:
+        return "No action required. No malicious activity was detected by the selected model."
+    info = ATTACK_INFO.get(category, ATTACK_INFO["Other Attack"])
+    return " ".join(info["defenses"][:2])
+
+
+def recommendations_for(categories) -> list[tuple[str, list[str]]]:
+    """Defensive recommendations for the attack categories actually detected."""
+    out = []
+    for c in categories:
+        if c == "Benign":
+            continue
+        out.append((c, ATTACK_INFO.get(c, ATTACK_INFO["Other Attack"])["defenses"]))
+    return out
